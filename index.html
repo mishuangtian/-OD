@@ -3,29 +3,51 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>清远OD销量流向 · 白色底图</title>
+    <title>清远鸡OD销售流向</title>
+
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
     <style>
         * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
         }
+
+        html,
         body {
-            font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
-            background: #ffffff;
+            width: 100%;
+            height: 100%;
             overflow: hidden;
-            height: 100vh;
+        }
+
+        body {
+            font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+            background: #ffffff;
         }
 
         #map {
+            position: relative;
             width: 100vw;
             height: 100vh;
             background: #ffffff;
+            cursor: grab;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
         }
 
-        /* 图例 - 白色背景 */
+        /* OD弧线画布：固定覆盖视口，并在地图移动/缩放时实时重投影 */
+        .od-arc-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 500;
+            pointer-events: none;
+        }
+
+        /* 图例 */
         .legend {
             position: absolute;
             bottom: 30px;
@@ -46,6 +68,7 @@
             pointer-events: none;
             box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
         }
+
         .legend .dot {
             display: inline-block;
             width: 10px;
@@ -53,25 +76,29 @@
             border-radius: 50%;
             margin-right: 4px;
         }
+
         .legend .dot.start {
             background: #2e7d32;
         }
+
         .legend .dot.end {
             background: #66bb6a;
         }
+
         .legend .dot.arc {
-            background: linear-gradient(90deg, #66bb6a, #a5d6a7);
             width: 24px;
             height: 3px;
             border-radius: 2px;
+            background: linear-gradient(90deg, #66bb6a, #a5d6a7);
         }
+
         .legend-item {
             display: flex;
             align-items: center;
             gap: 4px;
         }
 
-        /* 加载 */
+        /* 加载遮罩 */
         .loading {
             position: fixed;
             inset: 0;
@@ -84,10 +111,12 @@
             color: #2e7d32;
             transition: opacity 0.8s ease;
         }
+
         .loading.hide {
             opacity: 0;
             pointer-events: none;
         }
+
         .loading .spinner {
             width: 50px;
             height: 50px;
@@ -96,6 +125,7 @@
             border-radius: 50%;
             animation: spin 1s linear infinite;
         }
+
         .loading p {
             margin-top: 20px;
             font-size: 14px;
@@ -117,6 +147,7 @@
             padding: 2px 12px !important;
             border-radius: 12px 0 0 0 !important;
         }
+
         .leaflet-control-attribution a {
             color: rgba(0, 0, 0, 0.4) !important;
         }
@@ -135,8 +166,8 @@
         }
     </style>
 </head>
-<body>
 
+<body>
     <!-- 加载遮罩 -->
     <div class="loading" id="loading">
         <div class="spinner"></div>
@@ -145,182 +176,232 @@
 
     <div id="map"></div>
 
-    <!-- 图例（已去掉“绿色清新”文字） -->
     <div class="legend">
-        <span class="legend-item"><span class="dot start"></span> 起点</span>
-        <span class="legend-item"><span class="dot end"></span> 目的地</span>
-        <span class="legend-item"><span class="dot arc"></span> 销量弧线</span>
-        <span style="opacity:0.3;">|</span>
-        <span style="opacity:0.4;">⚡ 动态流动</span>
+        <span class="legend-item"><span class="dot start"></span>起点</span>
+        <span class="legend-item"><span class="dot end"></span>目的地</span>
+        <span class="legend-item"><span class="dot arc"></span>销售去向</span>
     </div>
 
     <!-- Leaflet JS -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
-    </script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <script>
-        (function() {
-            'use strict';
+        (function () {
+            "use strict";
 
             // ============================================================
-            //  1. 数据
+            //  1. 初始视图与OD数据
             // ============================================================
+            // 中国全域初始视角：向南扩展至南海区域，并收紧北侧空白
+            const CHINA_BOUNDS = L.latLngBounds(
+                [8.0, 72.8],    // 西南角：向南扩展，纳入南海区域
+                [53.8, 135.2]   // 东北角：贴近中国最北端，减少顶部无效范围
+            );
+
+            // 画面构图参数：顶部留少量空白，底部为南海和图例保留空间
+            const CHINA_VIEW_PADDING = {
+                topLeft: [18, 12],
+                bottomRight: [18, 46]
+            };
+
+            // 在自动框选基础上略微放大，并将地图主体向上移动
+            const CHINA_ZOOM_BOOST = 0.12;
+            const CHINA_VERTICAL_SHIFT = 34;
+
             const ORIGIN = {
-                name: '清远',
+                name: "清远",
                 lat: 23.700,
                 lng: 113.010
             };
 
             const DESTINATIONS = [
-                { name: '香港', lat: 22.320, lng: 114.170 },
-                { name: '澳门', lat: 22.200, lng: 113.550 },
-                { name: '广东', lat: 23.130, lng: 113.260 },
-                { name: '湖南', lat: 28.230, lng: 112.970 },
-                { name: '江西', lat: 28.680, lng: 115.860 },
-                { name: '贵州', lat: 26.650, lng: 106.630 },
-                { name: '四川', lat: 30.570, lng: 104.070 },
-                { name: '重庆', lat: 29.570, lng: 106.550 },
-                { name: '福建', lat: 26.080, lng: 119.300 },
-                { name: '浙江', lat: 30.280, lng: 120.150 },
-                { name: '江苏', lat: 32.060, lng: 118.780 },
-                { name: '上海', lat: 31.230, lng: 121.470 },
-                { name: '北京', lat: 39.900, lng: 116.400 },
-                { name: '湖北', lat: 30.600, lng: 114.300 },
-                { name: '安徽', lat: 31.820, lng: 117.230 },
-                { name: '广西', lat: 22.820, lng: 108.370 },
-                { name: '云南', lat: 25.040, lng: 102.730 },
-                { name: '内蒙古', lat: 40.820, lng: 111.670 },
-                { name: '黑龙江', lat: 45.760, lng: 126.640 },
-                { name: '吉林', lat: 43.880, lng: 125.320 },
-                { name: '辽宁', lat: 41.800, lng: 123.430 },
-                { name: '山东', lat: 36.650, lng: 117.000 },
-                { name: '山西', lat: 37.870, lng: 112.550 }
+                { name: "香港", lat: 22.320, lng: 114.170 },
+                { name: "澳门", lat: 22.200, lng: 113.550 },
+                { name: "广东", lat: 23.130, lng: 113.260 },
+                { name: "湖南", lat: 28.230, lng: 112.970 },
+                { name: "江西", lat: 28.680, lng: 115.860 },
+                { name: "贵州", lat: 26.650, lng: 106.630 },
+                { name: "四川", lat: 30.570, lng: 104.070 },
+                { name: "重庆", lat: 29.570, lng: 106.550 },
+                { name: "福建", lat: 26.080, lng: 119.300 },
+                { name: "浙江", lat: 30.280, lng: 120.150 },
+                { name: "江苏", lat: 32.060, lng: 118.780 },
+                { name: "上海", lat: 31.230, lng: 121.470 },
+                { name: "北京", lat: 39.900, lng: 116.400 },
+                { name: "湖北", lat: 30.600, lng: 114.300 },
+                { name: "安徽", lat: 31.820, lng: 117.230 },
+                { name: "广西", lat: 22.820, lng: 108.370 },
+                { name: "云南", lat: 25.040, lng: 102.730 },
+                { name: "内蒙古", lat: 40.820, lng: 111.670 },
+                { name: "黑龙江", lat: 45.760, lng: 126.640 },
+                { name: "吉林", lat: 43.880, lng: 125.320 },
+                { name: "辽宁", lat: 41.800, lng: 123.430 },
+                { name: "山东", lat: 36.650, lng: 117.000 },
+                { name: "山西", lat: 37.870, lng: 112.550 }
             ];
 
-            // 绿色系
             const COLORS = [
-                '#2e7d32', '#388e3c', '#43a047', '#4caf50',
-                '#66bb6a', '#81c784', '#a5d6a7', '#c8e6c9',
-                '#1b5e20', '#2e7d32', '#388e3c', '#43a047',
-                '#4caf50', '#66bb6a', '#81c784', '#a5d6a7',
-                '#c8e6c9', '#1b5e20', '#2e7d32', '#388e3c',
-                '#43a047', '#4caf50', '#66bb6a'
+                "#2e7d32", "#388e3c", "#43a047", "#4caf50",
+                "#66bb6a", "#81c784", "#a5d6a7", "#c8e6c9",
+                "#1b5e20", "#2e7d32", "#388e3c", "#43a047",
+                "#4caf50", "#66bb6a", "#81c784", "#a5d6a7",
+                "#c8e6c9", "#1b5e20", "#2e7d32", "#388e3c",
+                "#43a047", "#4caf50", "#66bb6a"
             ];
 
             // ============================================================
-            //  2. 初始化地图（白色底图）
+            //  2. 初始化可交互地图
             // ============================================================
-            const map = L.map('map', {
-                center: [30.0, 110.0],
-                zoom: 5,
+            const map = L.map("map", {
+                center: [35.5, 104.5],
+                zoom: 4,
+                zoomSnap: 0.1,
+
+                // 开启地图交互
+                dragging: true,
+                touchZoom: true,
+                scrollWheelZoom: true,
+                doubleClickZoom: true,
+                boxZoom: true,
+                keyboard: true,
+                zoomControl: true,
+                tap: true,
+
+                // 关闭缩放过渡动画，避免嵌入网页时底图与Canvas出现瞬时错位；
+                // 拖拽、滚轮缩放、按钮缩放等交互仍然全部可用。
+                zoomAnimation: false,
+                fadeAnimation: true,
+                markerZoomAnimation: false,
+
                 minZoom: 3,
                 maxZoom: 9,
-                zoomControl: true,
-                fadeAnimation: true,
                 attributionControl: true
             });
 
-            // 使用 CartoDB 浅色底图（接近白色）
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-                subdomains: ['a', 'b', 'c'],
+            // 初次加载时显示中国全域，并对构图进行放大和上移微调
+            function fitChinaView() {
+                map.fitBounds(CHINA_BOUNDS, {
+                    paddingTopLeft: CHINA_VIEW_PADDING.topLeft,
+                    paddingBottomRight: CHINA_VIEW_PADDING.bottomRight,
+                    animate: false
+                });
+
+                // 消耗部分留白来放大中国主体，但仍保留完整的主要国土范围
+                map.setZoom(map.getZoom() + CHINA_ZOOM_BOOST, {
+                    animate: false
+                });
+
+                // 正向 Y 偏移会让地图内容在画面中向上移动，从而给南海留出更多空间
+                map.panBy([0, CHINA_VERTICAL_SHIFT], {
+                    animate: false
+                });
+            }
+
+            fitChinaView();
+
+            // 浅色可交互底图
+            L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+                subdomains: ["a", "b", "c"],
                 maxZoom: 19,
                 minZoom: 3,
-                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, &copy; CartoDB'
+                noWrap: true,
+                updateWhenIdle: true,
+                keepBuffer: 4,
+                attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>, &copy; CartoDB"
             }).addTo(map);
 
             // ============================================================
-            //  3. 加载全球 GeoJSON 作为边界（仅描边，无填充，保持白色）
+            //  3. 加载全球边界
             // ============================================================
-            const GEO_URL = 'https://echarts.apache.org/examples/data/asset/geo/world.json';
+            const GEO_URL = "https://echarts.apache.org/examples/data/asset/geo/world.json";
+
             fetch(GEO_URL)
-                .then(res => {
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                .then(function (res) {
+                    if (!res.ok) {
+                        throw new Error("HTTP " + res.status);
+                    }
                     return res.json();
                 })
-                .then(data => {
+                .then(function (data) {
                     L.geoJSON(data, {
+                        interactive: false,
                         style: {
-                            color: '#d0d0d0', // 浅灰色边界
+                            color: "#d0d0d0",
                             weight: 0.8,
                             opacity: 0.5,
-                            fill: false // 不填充，保持白色
+                            fill: false
                         },
                         smoothFactor: 1
                     }).addTo(map);
-                    document.getElementById('loading').classList.add('hide');
-                    console.log('🌍 全球边界加载完成');
+
+                    document.getElementById("loading").classList.add("hide");
+                    console.log("🌍 全球边界加载完成");
                 })
-                .catch(err => {
-                    console.warn('⚠️ 边界加载失败，忽略:', err);
-                    document.getElementById('loading').classList.add('hide');
+                .catch(function (err) {
+                    console.warn("⚠️ 边界加载失败，忽略：", err);
+                    document.getElementById("loading").classList.add("hide");
                 });
 
             // ============================================================
-            //  4. 动态弧线图层（绿色系）
+            //  4. 与地图交互同步的动态弧线图层
             // ============================================================
             const ArcLayer = L.Layer.extend({
-                initialize: function(options) {
+                initialize: function (options) {
                     L.Util.setOptions(this, options);
                     this._arcs = [];
+                    this._projectedArcs = [];
+                    this._originPoint = null;
                     this._time = 0;
                     this._animationId = null;
+                    this._geometryFrameId = null;
+                    this._pixelRatio = Math.max(1, window.devicePixelRatio || 1);
                 },
 
-                onAdd: function(map) {
-                    this._map = map;
-                    this._canvas = document.createElement('canvas');
-                    this._canvas.style.position = 'absolute';
-                    this._canvas.style.top = '0';
-                    this._canvas.style.left = '0';
-                    this._canvas.style.pointerEvents = 'none';
-                    this._canvas.style.zIndex = '500';
-                    this._resizeCanvas();
-                    map.getPane('overlayPane').appendChild(this._canvas);
+                onAdd: function (mapInstance) {
+                    this._map = mapInstance;
+                    this._canvas = document.createElement("canvas");
+                    this._canvas.className = "od-arc-canvas";
+
+                    // Canvas覆盖在地图视口上，所有点位由经纬度实时投影到当前屏幕坐标。
+                    this._map.getContainer().appendChild(this._canvas);
 
                     this._buildArcs();
+                    this.refreshGeometry();
 
-                    map.on('moveend zoomend', this._onMapMove, this);
-                    map.on('resize', this._onResize, this);
+                    // Leaflet在拖拽、缩放和视图重置过程中持续触发这些事件。
+                    // 使用requestAnimationFrame节流重投影，保证OD与底图同步且避免重复计算。
+                    this._map.on("move zoom viewreset resize", this._scheduleGeometryRefresh, this);
 
                     this._animate();
                 },
 
-                onRemove: function(map) {
-                    if (this._animationId) {
+                onRemove: function () {
+                    if (this._animationId !== null) {
                         cancelAnimationFrame(this._animationId);
                         this._animationId = null;
                     }
-                    map.off('moveend zoomend', this._onMapMove, this);
-                    map.off('resize', this._onResize, this);
+
+                    if (this._geometryFrameId !== null) {
+                        cancelAnimationFrame(this._geometryFrameId);
+                        this._geometryFrameId = null;
+                    }
+
+                    if (this._map) {
+                        this._map.off("move zoom viewreset resize", this._scheduleGeometryRefresh, this);
+                    }
+
                     if (this._canvas && this._canvas.parentNode) {
                         this._canvas.parentNode.removeChild(this._canvas);
                     }
+
                     this._canvas = null;
                     this._map = null;
                 },
 
-                _resizeCanvas: function() {
-                    const map = this._map;
-                    if (!map || !this._canvas) return;
-                    const size = map.getSize();
-                    this._canvas.width = size.x;
-                    this._canvas.height = size.y;
-                    this._canvas.style.width = size.x + 'px';
-                    this._canvas.style.height = size.y + 'px';
-                },
-
-                _onMapMove: function() {
-                    this._draw();
-                },
-
-                _onResize: function() {
-                    this._resizeCanvas();
-                    this._draw();
-                },
-
-                _buildArcs: function() {
+                _buildArcs: function () {
                     const origin = ORIGIN;
-                    this._arcs = DESTINATIONS.map((dest, idx) => {
+
+                    this._arcs = DESTINATIONS.map(function (dest, idx) {
                         const color = COLORS[idx % COLORS.length];
                         const dx = dest.lng - origin.lng;
                         const dy = dest.lat - origin.lat;
@@ -332,6 +413,7 @@
                         const perpAngle = angle + Math.PI / 2;
                         const ctrlLng = midLng + offset * Math.cos(perpAngle);
                         const ctrlLat = midLat + offset * Math.sin(perpAngle);
+
                         return {
                             origin: { lat: origin.lat, lng: origin.lng },
                             dest: { lat: dest.lat, lng: dest.lng },
@@ -343,80 +425,170 @@
                     });
                 },
 
-                _animate: function() {
+                _resizeCanvas: function () {
+                    if (!this._map || !this._canvas) {
+                        return;
+                    }
+
+                    const size = this._map.getSize();
+                    const nextPixelRatio = Math.max(1, window.devicePixelRatio || 1);
+                    const nextWidth = Math.round(size.x * nextPixelRatio);
+                    const nextHeight = Math.round(size.y * nextPixelRatio);
+
+                    // 只有容器尺寸或设备像素比变化时才重设Canvas，避免拖拽时反复清空画布。
+                    if (
+                        this._canvas.width !== nextWidth
+                        || this._canvas.height !== nextHeight
+                        || this._pixelRatio !== nextPixelRatio
+                    ) {
+                        this._pixelRatio = nextPixelRatio;
+                        this._canvas.width = nextWidth;
+                        this._canvas.height = nextHeight;
+                        this._canvas.style.width = size.x + "px";
+                        this._canvas.style.height = size.y + "px";
+                    }
+                },
+
+                _projectPoint: function (lat, lng) {
+                    const point = this._map.latLngToContainerPoint([lat, lng]);
+                    return { x: point.x, y: point.y };
+                },
+
+                _scheduleGeometryRefresh: function () {
+                    if (this._geometryFrameId !== null) {
+                        return;
+                    }
+
+                    this._geometryFrameId = requestAnimationFrame(() => {
+                        this._geometryFrameId = null;
+                        this.refreshGeometry();
+                    });
+                },
+
+                _createBezierPoints: function (p0, p1, p2) {
+                    const steps = 80;
+                    const points = [];
+
+                    for (let i = 0; i <= steps; i += 1) {
+                        const t = i / steps;
+                        const oneMinusT = 1 - t;
+                        const x = oneMinusT * oneMinusT * p0.x
+                            + 2 * oneMinusT * t * p1.x
+                            + t * t * p2.x;
+                        const y = oneMinusT * oneMinusT * p0.y
+                            + 2 * oneMinusT * t * p1.y
+                            + t * t * p2.y;
+
+                        points.push({ x: x, y: y });
+                    }
+
+                    return points;
+                },
+
+                // 地图移动、缩放、重置或容器变化时，重新投影全部经纬度坐标
+                refreshGeometry: function () {
+                    if (!this._map || !this._canvas) {
+                        return;
+                    }
+
+                    this._resizeCanvas();
+
+                    this._originPoint = this._projectPoint(ORIGIN.lat, ORIGIN.lng);
+
+                    this._projectedArcs = this._arcs.map((arc) => {
+                        const p0 = this._projectPoint(arc.origin.lat, arc.origin.lng);
+                        const p1 = this._projectPoint(arc.ctrl.lat, arc.ctrl.lng);
+                        const p2 = this._projectPoint(arc.dest.lat, arc.dest.lng);
+
+                        return {
+                            color: arc.color,
+                            name: arc.name,
+                            phase: arc.phase,
+                            p0: p0,
+                            p2: p2,
+                            points: this._createBezierPoints(p0, p1, p2)
+                        };
+                    });
+
+                    this._draw();
+                },
+
+                _animate: function () {
                     this._time += 0.008;
                     this._draw();
                     this._animationId = requestAnimationFrame(() => this._animate());
                 },
 
-                _draw: function() {
-                    const canvas = this._canvas;
-                    const map = this._map;
-                    if (!canvas || !map) return;
-                    const ctx = canvas.getContext('2d');
-                    const width = canvas.width;
-                    const height = canvas.height;
+                _draw: function () {
+                    if (!this._canvas || !this._originPoint) {
+                        return;
+                    }
 
-                    ctx.clearRect(0, 0, width, height);
+                    const ctx = this._canvas.getContext("2d");
+                    const ratio = this._pixelRatio;
+                    const cssWidth = this._canvas.width / ratio;
+                    const cssHeight = this._canvas.height / ratio;
 
-                    const originPt = map.latLngToContainerPoint([ORIGIN.lat, ORIGIN.lng]);
+                    // 高分屏适配：所有绘图仍使用 CSS 像素坐标
+                    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+                    ctx.clearRect(0, 0, cssWidth, cssHeight);
 
-                    this._arcs.forEach((arc) => {
-                        const p0 = map.latLngToContainerPoint([arc.origin.lat, arc.origin.lng]);
-                        const p1 = map.latLngToContainerPoint([arc.ctrl.lat, arc.ctrl.lng]);
-                        const p2 = map.latLngToContainerPoint([arc.dest.lat, arc.dest.lng]);
+                    this._projectedArcs.forEach((arc) => {
+                        const points = arc.points;
+                        const p0 = arc.p0;
+                        const p2 = arc.p2;
+                        const steps = points.length - 1;
 
-                        const steps = 80;
-                        const pts = [];
-                        for (let i = 0; i <= steps; i++) {
-                            const t = i / steps;
-                            const x = (1 - t) * (1 - t) * p0.x + 2 * (1 - t) * t * p1.x + t * t * p2.x;
-                            const y = (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * p1.y + t * t * p2.y;
-                            pts.push({ x, y, t });
-                        }
-
-                        const alpha = 0.55 + 0.25 * Math.sin(this._time * 0.6 + arc.phase);
                         const gradient = ctx.createLinearGradient(p0.x, p0.y, p2.x, p2.y);
-                        const c = arc.color;
-                        gradient.addColorStop(0, c + '80');
-                        gradient.addColorStop(0.5, c + 'dd');
-                        gradient.addColorStop(1, c + '80');
+                        gradient.addColorStop(0, arc.color + "80");
+                        gradient.addColorStop(0.5, arc.color + "dd");
+                        gradient.addColorStop(1, arc.color + "80");
 
+                        // 弧线主体随当前地图视图同步，线宽和亮点继续产生动画
                         ctx.beginPath();
-                        ctx.moveTo(pts[0].x, pts[0].y);
-                        for (let i = 1; i < pts.length; i++) {
-                            ctx.lineTo(pts[i].x, pts[i].y);
+                        ctx.moveTo(points[0].x, points[0].y);
+                        for (let i = 1; i < points.length; i += 1) {
+                            ctx.lineTo(points[i].x, points[i].y);
                         }
                         ctx.strokeStyle = gradient;
                         ctx.lineWidth = 2.2 + 0.8 * Math.sin(this._time * 0.5 + arc.phase);
-                        ctx.shadowColor = arc.color + '30';
+                        ctx.shadowColor = arc.color + "30";
                         ctx.shadowBlur = 8;
                         ctx.stroke();
                         ctx.shadowBlur = 0;
 
-                        // 流动亮点
-                        const progress = (this._time * 0.25 + arc.phase) % 1.0;
-                        const idx1 = Math.floor(progress * steps);
-                        const idx2 = Math.min(idx1 + 1, steps);
-                        const frac = (progress * steps) - idx1;
-                        const pA = pts[idx1];
-                        const pB = pts[idx2];
-                        if (pA && pB) {
-                            const px = pA.x + (pB.x - pA.x) * frac;
-                            const py = pA.y + (pB.y - pA.y) * frac;
+                        // 沿当前弧线流动的亮点
+                        const progress = (this._time * 0.25 + arc.phase) % 1;
+                        const floatIndex = progress * steps;
+                        const index1 = Math.floor(floatIndex);
+                        const index2 = Math.min(index1 + 1, steps);
+                        const fraction = floatIndex - index1;
+                        const pointA = points[index1];
+                        const pointB = points[index2];
+
+                        if (pointA && pointB) {
+                            const px = pointA.x + (pointB.x - pointA.x) * fraction;
+                            const py = pointA.y + (pointB.y - pointA.y) * fraction;
 
                             const glow = ctx.createRadialGradient(px, py, 0, px, py, 18);
-                            glow.addColorStop(0, '#ffffff');
-                            glow.addColorStop(0.2, arc.color + 'cc');
-                            glow.addColorStop(1, arc.color + '00');
+                            glow.addColorStop(0, "#ffffff");
+                            glow.addColorStop(0.2, arc.color + "cc");
+                            glow.addColorStop(1, arc.color + "00");
+
                             ctx.beginPath();
                             ctx.arc(px, py, 18, 0, Math.PI * 2);
                             ctx.fillStyle = glow;
                             ctx.fill();
 
                             ctx.beginPath();
-                            ctx.arc(px, py, 4 + 1.5 * Math.sin(this._time * 3 + arc.phase), 0, Math.PI * 2);
-                            ctx.fillStyle = '#ffffff';
+                            ctx.arc(
+                                px,
+                                py,
+                                4 + 1.5 * Math.sin(this._time * 3 + arc.phase),
+                                0,
+                                Math.PI * 2
+                            );
+                            ctx.fillStyle = "#ffffff";
                             ctx.shadowColor = arc.color;
                             ctx.shadowBlur = 20;
                             ctx.fill();
@@ -424,8 +596,7 @@
 
                             ctx.beginPath();
                             ctx.arc(px, py, 7, 0, Math.PI * 2);
-                            ctx.fillStyle = arc.color + '40';
-                            ctx.shadowBlur = 0;
+                            ctx.fillStyle = arc.color + "40";
                             ctx.fill();
                         }
 
@@ -433,14 +604,15 @@
                         ctx.beginPath();
                         ctx.arc(p2.x, p2.y, 4, 0, Math.PI * 2);
                         ctx.fillStyle = arc.color;
-                        ctx.shadowColor = arc.color + '60';
+                        ctx.shadowColor = arc.color + "60";
                         ctx.shadowBlur = 10;
                         ctx.fill();
                         ctx.shadowBlur = 0;
 
                         const endGlow = ctx.createRadialGradient(p2.x, p2.y, 0, p2.x, p2.y, 14);
-                        endGlow.addColorStop(0, arc.color + '40');
-                        endGlow.addColorStop(1, arc.color + '00');
+                        endGlow.addColorStop(0, arc.color + "40");
+                        endGlow.addColorStop(1, arc.color + "00");
+
                         ctx.beginPath();
                         ctx.arc(p2.x, p2.y, 14, 0, Math.PI * 2);
                         ctx.fillStyle = endGlow;
@@ -448,84 +620,88 @@
 
                         // 终点名称
                         ctx.font = '11px "Microsoft YaHei", sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.textBaseline = 'bottom';
-                        ctx.shadowColor = 'rgba(255,255,255,0.9)';
+                        ctx.textAlign = "center";
+                        ctx.textBaseline = "bottom";
+                        ctx.shadowColor = "rgba(255,255,255,0.9)";
                         ctx.shadowBlur = 6;
-                        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                        ctx.fillStyle = "rgba(0,0,0,0.5)";
                         ctx.fillText(arc.name, p2.x, p2.y - 10);
                         ctx.shadowBlur = 0;
                     });
 
-                    // --- 绘制起点（清远）纯色平面圆，无高光 ---
-                    const baseRadius = 20; // 固定大小，无脉冲
+                    this._drawOrigin(ctx, this._originPoint);
+                },
 
-                    // 外圈光晕（极淡）
+                _drawOrigin: function (ctx, originPoint) {
+                    const baseRadius = 20;
+
                     const outerGlow = ctx.createRadialGradient(
-                        originPt.x, originPt.y, 0,
-                        originPt.x, originPt.y, baseRadius * 2.5
+                        originPoint.x,
+                        originPoint.y,
+                        0,
+                        originPoint.x,
+                        originPoint.y,
+                        baseRadius * 2.5
                     );
-                    outerGlow.addColorStop(0, 'rgba(46, 125, 50, 0.10)');
-                    outerGlow.addColorStop(1, 'rgba(46, 125, 50, 0)');
+                    outerGlow.addColorStop(0, "rgba(46, 125, 50, 0.10)");
+                    outerGlow.addColorStop(1, "rgba(46, 125, 50, 0)");
+
                     ctx.beginPath();
-                    ctx.arc(originPt.x, originPt.y, baseRadius * 2.5, 0, Math.PI * 2);
+                    ctx.arc(originPoint.x, originPoint.y, baseRadius * 2.5, 0, Math.PI * 2);
                     ctx.fillStyle = outerGlow;
                     ctx.fill();
 
-                    // 纯色圆
                     ctx.beginPath();
-                    ctx.arc(originPt.x, originPt.y, baseRadius, 0, Math.PI * 2);
-                    ctx.fillStyle = '#2e7d32';
-                    ctx.shadowColor = 'rgba(46, 125, 50, 0.2)';
+                    ctx.arc(originPoint.x, originPoint.y, baseRadius, 0, Math.PI * 2);
+                    ctx.fillStyle = "#2e7d32";
+                    ctx.shadowColor = "rgba(46, 125, 50, 0.2)";
                     ctx.shadowBlur = 15;
                     ctx.fill();
                     ctx.shadowBlur = 0;
 
-                    // 边框（可选）
                     ctx.beginPath();
-                    ctx.arc(originPt.x, originPt.y, baseRadius, 0, Math.PI * 2);
-                    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                    ctx.arc(originPoint.x, originPoint.y, baseRadius, 0, Math.PI * 2);
+                    ctx.strokeStyle = "rgba(255,255,255,0.3)";
                     ctx.lineWidth = 1.5;
                     ctx.stroke();
 
-                    // 起点名称
                     ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'bottom';
-                    ctx.shadowColor = 'rgba(255,255,255,0.9)';
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "bottom";
+                    ctx.shadowColor = "rgba(255,255,255,0.9)";
                     ctx.shadowBlur = 8;
-                    ctx.fillStyle = '#1b3a1b';
-                    ctx.fillText('清远', originPt.x, originPt.y - baseRadius - 8);
+                    ctx.fillStyle = "#1b3a1b";
+                    ctx.fillText("清远", originPoint.x, originPoint.y - baseRadius - 8);
                     ctx.shadowBlur = 0;
 
-                    // 小标签
                     ctx.font = '10px "Microsoft YaHei", sans-serif';
-                    ctx.textBaseline = 'top';
-                    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-                    ctx.fillText('★ 起点', originPt.x, originPt.y + baseRadius + 4);
+                    ctx.textBaseline = "top";
+                    ctx.fillStyle = "rgba(0,0,0,0.3)";
+                    ctx.fillText("★ 起点", originPoint.x, originPoint.y + baseRadius + 4);
                 }
             });
 
-            // 添加弧线图层
             const arcLayer = new ArcLayer();
             arcLayer.addTo(map);
 
             // ============================================================
-            //  5. 自适应
+            //  5. 嵌入网页或窗口尺寸变化处理
             // ============================================================
-            let resizeTimer;
-            window.addEventListener('resize', () => {
+            let resizeTimer = null;
+
+            window.addEventListener("resize", function () {
                 clearTimeout(resizeTimer);
-                resizeTimer = setTimeout(() => {
-                    if (arcLayer._draw) arcLayer._draw();
-                }, 200);
+                resizeTimer = setTimeout(function () {
+                    // 保留用户当前中心点和缩放级别，只更新容器尺寸与OD投影。
+                    map.invalidateSize({ pan: false, animate: false });
+                    arcLayer.refreshGeometry();
+                }, 120);
             });
 
-            console.log('✅ 清远OD流向图 (白色底图, 绿色弧线)');
+            console.log("清远OD销售流向图");
 
             window.__map = map;
             window.__arcLayer = arcLayer;
-
         })();
     </script>
 </body>
