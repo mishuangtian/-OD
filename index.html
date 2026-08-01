@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>清远OD销售流向</title>
+    <title>清远鸡销售流向图</title>
 
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -213,13 +213,11 @@
                 [53.8, 135.2] 
             );
 
-            // 画面构图参数：顶部留少量空白，底部为南海和图例保留空间
             const CHINA_VIEW_PADDING = {
                 topLeft: [18, 12],
                 bottomRight: [18, 46]
             };
 
-            // 在自动框选基础上略微放大，并将地图主体向上移动
             const CHINA_ZOOM_BOOST = 0.12;
             const CHINA_VERTICAL_SHIFT = 34;
 
@@ -498,8 +496,7 @@
                     const nextPixelRatio = Math.max(1, window.devicePixelRatio || 1);
                     const nextWidth = Math.round(size.x * nextPixelRatio);
                     const nextHeight = Math.round(size.y * nextPixelRatio);
-
-                    // 只有容器尺寸或设备像素比变化时才重设Canvas，避免拖拽时反复清空画布。
+                  
                     if (
                         this._canvas.width !== nextWidth
                         || this._canvas.height !== nextHeight
@@ -592,8 +589,7 @@
                     const ratio = this._pixelRatio;
                     const cssWidth = this._canvas.width / ratio;
                     const cssHeight = this._canvas.height / ratio;
-
-                    // 高分屏适配：所有绘图仍使用 CSS 像素坐标
+                  
                     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
                     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
@@ -762,7 +758,7 @@
                 }, 120);
             });
 
-            console.log(" 清远OD销售流向图");
+            console.log(" 清远鸡销售流向图");
 
             window.__map = map;
             window.__arcLayer = arcLayer;
