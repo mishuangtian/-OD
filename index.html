@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>清远鸡OD销售流向</title>
+    <title>清远OD销售流向</title>
 
     <!-- Leaflet CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -31,14 +31,41 @@
             position: relative;
             width: 100vw;
             height: 100vh;
-            background: #ffffff;
+            background: #eef2ed;
             cursor: grab;
             user-select: none;
             -webkit-user-select: none;
             touch-action: none;
         }
 
-        /* OD弧线画布：固定覆盖视口，并在地图移动/缩放时实时重投影 */
+        /* 天地图矢量底图轻度降饱和，形成浅灰绿色背景 */
+        .tianditu-base-tiles {
+            filter: saturate(0.42) brightness(1.07) contrast(0.92);
+        }
+
+        /* 天地图矢量注记层：保留国家、省份和主要地名标注 */
+        .tianditu-label-tiles {
+            filter: saturate(0.72) brightness(1.02) contrast(0.96);
+        }
+
+        .map-config-error {
+            position: absolute;
+            top: 18px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1200;
+            max-width: min(680px, calc(100vw - 32px));
+            padding: 12px 18px;
+            border: 1px solid rgba(168, 85, 45, 0.18);
+            border-radius: 12px;
+            background: rgba(255, 250, 245, 0.96);
+            color: #8a4b2f;
+            font-size: 13px;
+            line-height: 1.65;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+        }
+
+        /* OD弧线 */
         .od-arc-canvas {
             position: absolute;
             top: 0;
@@ -139,19 +166,6 @@
             }
         }
 
-        .leaflet-control-attribution {
-            background: rgba(255, 255, 255, 0.8) !important;
-            color: rgba(0, 0, 0, 0.3) !important;
-            font-size: 10px !important;
-            backdrop-filter: blur(4px);
-            padding: 2px 12px !important;
-            border-radius: 12px 0 0 0 !important;
-        }
-
-        .leaflet-control-attribution a {
-            color: rgba(0, 0, 0, 0.4) !important;
-        }
-
         @media (max-width: 640px) {
             .legend {
                 bottom: 16px;
@@ -176,10 +190,11 @@
 
     <div id="map"></div>
 
+    
     <div class="legend">
         <span class="legend-item"><span class="dot start"></span>起点</span>
         <span class="legend-item"><span class="dot end"></span>目的地</span>
-        <span class="legend-item"><span class="dot arc"></span>销售去向</span>
+        <span class="legend-item"><span class="dot arc"></span>销售流线</span>
     </div>
 
     <!-- Leaflet JS -->
@@ -192,10 +207,10 @@
             // ============================================================
             //  1. 初始视图与OD数据
             // ============================================================
-            // 中国全域初始视角：向南扩展至南海区域，并收紧北侧空白
+           
             const CHINA_BOUNDS = L.latLngBounds(
-                [8.0, 72.8],    // 西南角：向南扩展，纳入南海区域
-                [53.8, 135.2]   // 东北角：贴近中国最北端，减少顶部无效范围
+                [8.0, 72.8],    
+                [53.8, 135.2] 
             );
 
             // 画面构图参数：顶部留少量空白，底部为南海和图例保留空间
@@ -267,18 +282,17 @@
                 zoomControl: true,
                 tap: true,
 
-                // 关闭缩放过渡动画，避免嵌入网页时底图与Canvas出现瞬时错位；
-                // 拖拽、滚轮缩放、按钮缩放等交互仍然全部可用。
+               
                 zoomAnimation: false,
                 fadeAnimation: true,
                 markerZoomAnimation: false,
 
                 minZoom: 3,
                 maxZoom: 9,
-                attributionControl: true
+                attributionControl: false
             });
 
-            // 初次加载时显示中国全域，并对构图进行放大和上移微调
+           
             function fitChinaView() {
                 map.fitBounds(CHINA_BOUNDS, {
                     paddingTopLeft: CHINA_VIEW_PADDING.topLeft,
@@ -286,12 +300,11 @@
                     animate: false
                 });
 
-                // 消耗部分留白来放大中国主体，但仍保留完整的主要国土范围
+               
                 map.setZoom(map.getZoom() + CHINA_ZOOM_BOOST, {
                     animate: false
                 });
-
-                // 正向 Y 偏移会让地图内容在画面中向上移动，从而给南海留出更多空间
+              
                 map.panBy([0, CHINA_VERTICAL_SHIFT], {
                     animate: false
                 });
@@ -299,48 +312,102 @@
 
             fitChinaView();
 
-            // 浅色可交互底图
-            L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-                subdomains: ["a", "b", "c"],
-                maxZoom: 19,
-                minZoom: 3,
-                noWrap: true,
-                updateWhenIdle: true,
-                keepBuffer: 4,
-                attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>, &copy; CartoDB"
-            }).addTo(map);
-
             // ============================================================
-            //  3. 加载全球边界
+            //  3. 天地图矢量底图与矢量注记层
             // ============================================================
-            const GEO_URL = "https://echarts.apache.org/examples/data/asset/geo/world.json";
+            const TIANDITU_TOKEN = "9616a02866e24ff13b25fb39c933d7d1";
+            const hasValidToken = TIANDITU_TOKEN
+                
 
-            fetch(GEO_URL)
-                .then(function (res) {
-                    if (!res.ok) {
-                        throw new Error("HTTP " + res.status);
+            function hideLoading() {
+                document.getElementById("loading").classList.add("hide");
+            }
+
+            function showTokenNotice() {
+                hideLoading();
+                const notice = document.createElement("div");
+                notice.className = "map-config-error";
+               
+                document.body.appendChild(notice);
+            }
+
+            if (hasValidToken) {
+                const commonTileOptions = {
+                    subdomains: ["0", "1", "2", "3", "4", "5", "6", "7"],
+                    minZoom: 3,
+                    maxZoom: 18,
+                    noWrap: true,
+                    updateWhenIdle: false,
+                    updateWhenZooming: true,
+                    keepBuffer: 5
+                };
+
+                // 天地图矢量底图
+                const tianDiTuBase = L.tileLayer(
+                    "https://t{s}.tianditu.gov.cn/vec_w/wmts"
+                    + "?SERVICE=WMTS"
+                    + "&REQUEST=GetTile"
+                    + "&VERSION=1.0.0"
+                    + "&LAYER=vec"
+                    + "&STYLE=default"
+                    + "&TILEMATRIXSET=w"
+                    + "&FORMAT=tiles"
+                    + "&TILECOL={x}"
+                    + "&TILEROW={y}"
+                    + "&TILEMATRIX={z}"
+                    + "&tk=" + encodeURIComponent(TIANDITU_TOKEN),
+                    Object.assign({}, commonTileOptions, {
+                        className: "tianditu-base-tiles",
+                        zIndex: 200
+                    })
+                );
+
+                // 天地图矢量注记层：国家、省份和主要地名标注
+                const tianDiTuLabels = L.tileLayer(
+                    "https://t{s}.tianditu.gov.cn/cva_w/wmts"
+                    + "?SERVICE=WMTS"
+                    + "&REQUEST=GetTile"
+                    + "&VERSION=1.0.0"
+                    + "&LAYER=cva"
+                    + "&STYLE=default"
+                    + "&TILEMATRIXSET=w"
+                    + "&FORMAT=tiles"
+                    + "&TILECOL={x}"
+                    + "&TILEROW={y}"
+                    + "&TILEMATRIX={z}"
+                    + "&tk=" + encodeURIComponent(TIANDITU_TOKEN),
+                    Object.assign({}, commonTileOptions, {
+                        className: "tianditu-label-tiles",
+                        zIndex: 210
+                    })
+                );
+
+                let loadedLayerCount = 0;
+                function handleLayerLoaded() {
+                    loadedLayerCount += 1;
+                    if (loadedLayerCount >= 2) {
+                        hideLoading();
                     }
-                    return res.json();
-                })
-                .then(function (data) {
-                    L.geoJSON(data, {
-                        interactive: false,
-                        style: {
-                            color: "#d0d0d0",
-                            weight: 0.8,
-                            opacity: 0.5,
-                            fill: false
-                        },
-                        smoothFactor: 1
-                    }).addTo(map);
+                }
 
-                    document.getElementById("loading").classList.add("hide");
-                    console.log("🌍 全球边界加载完成");
-                })
-                .catch(function (err) {
-                    console.warn("⚠️ 边界加载失败，忽略：", err);
-                    document.getElementById("loading").classList.add("hide");
+                tianDiTuBase.once("load", handleLayerLoaded);
+                tianDiTuLabels.once("load", handleLayerLoaded);
+
+                tianDiTuBase.on("tileerror", function (event) {
+                    console.warn("⚠️ 天地图矢量底图切片加载失败：", event);
                 });
+                tianDiTuLabels.on("tileerror", function (event) {
+                    console.warn("⚠️ 天地图注记切片加载失败：", event);
+                });
+
+                tianDiTuBase.addTo(map);
+                tianDiTuLabels.addTo(map);
+
+                // 网络较慢时避免加载遮罩长时间停留。
+                window.setTimeout(hideLoading, 5000);
+            } else {
+                showTokenNotice();
+            }
 
             // ============================================================
             //  4. 与地图交互同步的动态弧线图层
@@ -366,10 +433,7 @@
                     this._map.getContainer().appendChild(this._canvas);
 
                     this._buildArcs();
-                    this.refreshGeometry();
-
-                    // Leaflet在拖拽、缩放和视图重置过程中持续触发这些事件。
-                    // 使用requestAnimationFrame节流重投影，保证OD与底图同步且避免重复计算。
+                    this.refreshGeometry();                    
                     this._map.on("move zoom viewreset resize", this._scheduleGeometryRefresh, this);
 
                     this._animate();
@@ -698,7 +762,7 @@
                 }, 120);
             });
 
-            console.log("清远OD销售流向图");
+            console.log(" 清远OD销售流向图");
 
             window.__map = map;
             window.__arcLayer = arcLayer;
